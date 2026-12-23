@@ -7,7 +7,10 @@
 <style>
 body{font-family:system-ui,-apple-system,sans-serif;margin:0;padding:16px;background:#f5f3ef;color:#222}
 h1{font-size:20px;margin:0 0 4px}
-.sub{color:#666;font-size:13px;margin-bottom:12px}
+.sub{color:#666;font-size:13px;margin-bottom:8px}
+#estado{font-size:12px;color:#666;margin-bottom:12px}
+#estado.ok{color:#059669}
+#estado.error{color:#b91c1c}
 .wrap{overflow-x:auto;background:#fff;border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.1)}
 table{border-collapse:collapse;width:100%;min-width:760px;font-size:14px}
 th,td{padding:8px 6px;border-bottom:1px solid #eee;text-align:center;vertical-align:middle}
@@ -31,6 +34,7 @@ button{padding:6px 10px;border:1px solid #ccc;background:#fff;border-radius:6px;
 <body>
 <h1>Mesa 274 · Dividir cuenta</h1>
 <div class="sub">Marca lo que consumió cada persona. Si un ítem se comparte, su precio se reparte entre los marcados. Total de ítems del recibo: $157.950 · Propina sugerida: 10%.</div>
+<div id="estado">Conectando…</div>
 
 <div class="wrap"><table id="t"></table></div>
 
@@ -41,6 +45,8 @@ button{padding:6px 10px;border:1px solid #ccc;background:#fff;border-radius:6px;
 <div id="warn"></div>
 <div class="totals" id="totals"></div>
 
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script>
 const people = ["Sergio","Katherine","Guilherme","Christian","Rafael","Patricia"];
 const items = [
@@ -66,15 +72,31 @@ const items = [
   ["2 x Coca-Zero", 5900],
   ["Erdinger sin alcohol", 5900]
 ];
-const KEY = "cuenta-mesa-274-v1";
 const f = n => "$" + Math.round(n).toLocaleString("es-CL");
 
-let state = JSON.parse(localStorage.getItem(KEY) || "null");
-if (!state || state.length !== items.length) {
-  state = items.map(() => people.map(() => false));
-}
+// Misma base Firebase del dashboard de São Lourenço, pero en un nodo propio.
+firebase.initializeApp({
+  apiKey: "AIzaSyAtge7zxANXE853dLatA-s2MKDnr8IjL0A",
+  authDomain: "sao-lourenco-5ae34.firebaseapp.com",
+  databaseURL: "https://sao-lourenco-5ae34-default-rtdb.firebaseio.com",
+  projectId: "sao-lourenco-5ae34",
+  storageBucket: "sao-lourenco-5ae34.firebasestorage.app",
+  messagingSenderId: "14097658290",
+  appId: "1:14097658290:web:1e697a6e86e1361cbeb4ab"
+});
+const db = firebase.database();
+const cuentaRef = db.ref("cuenta-mesa-274");
+const marcasRef = cuentaRef.child("marcas");
+const propinaRef = cuentaRef.child("propina");
 
-function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+let marcas = {};   // { "i_j": true } ; una clave por casilla marcada
+let tipPct = 10;
+
+function estado(texto, clase) {
+  const el = document.getElementById("estado");
+  el.textContent = texto;
+  el.className = clase || "";
+}
 
 function build() {
   let h = "<thead><tr><th>Ítem</th><th>Precio</th>" +
@@ -91,20 +113,20 @@ function build() {
 }
 
 function render() {
-  const tip = Math.max(0, parseFloat(document.getElementById("tip").value) || 0) / 100;
+  const tip = tipPct / 100;
   const sub = people.map(() => 0);
   let unassigned = 0;
 
   items.forEach(([name, price], i) => {
-    const c = state[i].filter(Boolean).length;
+    const on = people.map((_, j) => !!marcas[i + "_" + j]);
+    const c = on.filter(Boolean).length;
     document.querySelector('tr[data-r="' + i + '"]').classList.toggle("unassigned", c === 0);
     if (c === 0) unassigned += price;
     people.forEach((_, j) => {
-      const on = state[i][j];
-      document.querySelector('input[data-i="' + i + '"][data-j="' + j + '"]').checked = on;
-      const share = on ? price / c : 0;
+      document.querySelector('input[data-i="' + i + '"][data-j="' + j + '"]').checked = on[j];
+      const share = on[j] ? price / c : 0;
       sub[j] += share;
-      document.getElementById("s" + i + "_" + j).textContent = on ? f(share) : "";
+      document.getElementById("s" + i + "_" + j).textContent = on[j] ? f(share) : "";
     });
   });
 
@@ -127,19 +149,45 @@ function render() {
     : "";
 }
 
+// Conexión y sincronización en tiempo real
+db.ref(".info/connected").on("value", s => {
+  if (s.val() === true) estado("Conectado: los cambios se guardan y se comparten en vivo", "ok");
+  else estado("Sin conexión: los cambios se guardarán cuando vuelva la red", "");
+});
+
+marcasRef.on("value", s => { marcas = s.val() || {}; render(); }, err => {
+  estado("Error al leer la base: " + err.message, "error");
+});
+
+propinaRef.on("value", s => {
+  if (s.val() !== null) {
+    tipPct = s.val();
+    document.getElementById("tip").value = tipPct;
+  }
+  render();
+});
+
 document.getElementById("t").addEventListener("change", e => {
   if (e.target.type === "checkbox") {
-    state[+e.target.dataset.i][+e.target.dataset.j] = e.target.checked;
-    save();
-    render();
+    const clave = e.target.dataset.i + "_" + e.target.dataset.j;
+    // set(null) borra la clave, así no queda basura en la base
+    marcasRef.child(clave).set(e.target.checked ? true : null)
+      .catch(err => estado("Error al guardar: " + err.message, "error"));
   }
 });
-document.getElementById("tip").addEventListener("input", render);
+
+document.getElementById("tip").addEventListener("change", e => {
+  const v = Math.max(0, parseFloat(e.target.value) || 0);
+  propinaRef.set(v).catch(err => estado("Error al guardar propina: " + err.message, "error"));
+});
+document.getElementById("tip").addEventListener("input", e => {
+  tipPct = Math.max(0, parseFloat(e.target.value) || 0);
+  render();
+});
+
 document.getElementById("reset").addEventListener("click", () => {
-  if (confirm("¿Borrar todas las marcas?")) {
-    state = items.map(() => people.map(() => false));
-    save();
-    render();
+  if (confirm("¿Borrar todas las marcas para todos?")) {
+    marcasRef.remove().catch(err => estado("Error al borrar: " + err.message, "error"));
   }
 });
 
