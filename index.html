@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dividir cuenta - Mesa 274</title>
+<style>
+body{font-family:system-ui,-apple-system,sans-serif;margin:0;padding:16px;background:#f5f3ef;color:#222}
+h1{font-size:20px;margin:0 0 4px}
+.sub{color:#666;font-size:13px;margin-bottom:12px}
+.wrap{overflow-x:auto;background:#fff;border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+table{border-collapse:collapse;width:100%;min-width:760px;font-size:14px}
+th,td{padding:8px 6px;border-bottom:1px solid #eee;text-align:center;vertical-align:middle}
+th:first-child,td:first-child{text-align:left}
+th{background:#fafafa;font-size:13px}
+td.price{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.share{font-size:12px;color:#666;white-space:nowrap;min-height:14px}
+tr.unassigned td:first-child{color:#b45309;font-weight:600}
+input[type=checkbox]{width:20px;height:20px;cursor:pointer}
+.ctl{margin-top:12px;display:flex;gap:8px;align-items:center;font-size:14px;flex-wrap:wrap}
+input[type=number]{width:70px;padding:4px}
+button{padding:6px 10px;border:1px solid #ccc;background:#fff;border-radius:6px;cursor:pointer}
+.totals{margin-top:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.card{background:#fff;border-radius:10px;padding:12px;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.card h3{margin:0 0 6px;font-size:16px}
+.card .big{font-size:20px;font-weight:700;margin-top:6px}
+.row{display:flex;justify-content:space-between;font-size:13px;color:#555}
+.warn{background:#fff7ed;border:1px solid #fdba74;padding:10px;border-radius:8px;margin-top:12px;font-size:14px}
+</style>
+</head>
+<body>
+<h1>Mesa 274 · Dividir cuenta</h1>
+<div class="sub">Marca lo que consumió cada persona. Si un ítem se comparte, su precio se reparte entre los marcados. Total de ítems del recibo: $157.950 · Propina sugerida: 10%.</div>
+
+<div class="wrap"><table id="t"></table></div>
+
+<div class="ctl">
+  Propina: <input type="number" id="tip" value="10" min="0" max="100" step="1">%
+  <button id="reset">Borrar todas las marcas</button>
+</div>
+<div id="warn"></div>
+<div class="totals" id="totals"></div>
+
+<script>
+const people = ["Sergio","Katherine","Guilherme","Christian","Rafael","Patricia"];
+const items = [
+  ["3 x Empanada de pino", 7200],
+  ["Corona 0.0", 3800],
+  ["Sour Oro Perú", 6500],
+  ["Sour nacional", 3500],
+  ["2 x Vaina", 9400],
+  ["Merluza austral + frito", 14900],
+  ["Ensalada chilena", 5500],
+  ["Escalopa", 9900],
+  ["Ensalada de lechuga", 5500],
+  ["Escalopa nacional", 13500],
+  ["Papas fritas (escalopa nacional)", 4500],
+  ["Asado bordalesa", 14400],
+  ["Papas fritas (asado)", 4500],
+  ["Escalopa nacional", 13500],
+  ["Papas fritas (escalopa nacional)", 4500],
+  ["Escalopa nacional", 13500],
+  ["Papas fritas (escalopa nacional)", 4500],
+  ["Jugo de chirimoya", 4100],
+  ["Coca-Cola", 2950],
+  ["2 x Coca-Zero", 5900],
+  ["Erdinger sin alcohol", 5900]
+];
+const KEY = "cuenta-mesa-274-v1";
+const f = n => "$" + Math.round(n).toLocaleString("es-CL");
+
+let state = JSON.parse(localStorage.getItem(KEY) || "null");
+if (!state || state.length !== items.length) {
+  state = items.map(() => people.map(() => false));
+}
+
+function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+
+function build() {
+  let h = "<thead><tr><th>Ítem</th><th>Precio</th>" +
+    people.map(p => "<th>" + p + "</th>").join("") + "</tr></thead><tbody>";
+  items.forEach(([name, price], i) => {
+    h += '<tr data-r="' + i + '"><td>' + name + '</td><td class="price">' + f(price) + '</td>';
+    people.forEach((_, j) => {
+      h += '<td><input type="checkbox" data-i="' + i + '" data-j="' + j + '">' +
+           '<div class="share" id="s' + i + '_' + j + '"></div></td>';
+    });
+    h += "</tr>";
+  });
+  document.getElementById("t").innerHTML = h + "</tbody>";
+}
+
+function render() {
+  const tip = Math.max(0, parseFloat(document.getElementById("tip").value) || 0) / 100;
+  const sub = people.map(() => 0);
+  let unassigned = 0;
+
+  items.forEach(([name, price], i) => {
+    const c = state[i].filter(Boolean).length;
+    document.querySelector('tr[data-r="' + i + '"]').classList.toggle("unassigned", c === 0);
+    if (c === 0) unassigned += price;
+    people.forEach((_, j) => {
+      const on = state[i][j];
+      document.querySelector('input[data-i="' + i + '"][data-j="' + j + '"]').checked = on;
+      const share = on ? price / c : 0;
+      sub[j] += share;
+      document.getElementById("s" + i + "_" + j).textContent = on ? f(share) : "";
+    });
+  });
+
+  let cards = people.map((p, j) =>
+    '<div class="card"><h3>' + p + '</h3>' +
+    '<div class="row"><span>Consumo</span><span>' + f(sub[j]) + '</span></div>' +
+    '<div class="row"><span>Propina</span><span>' + f(sub[j] * tip) + '</span></div>' +
+    '<div class="big">' + f(sub[j] * (1 + tip)) + '</div></div>'
+  ).join("");
+
+  const S = sub.reduce((a, b) => a + b, 0);
+  cards += '<div class="card"><h3>Total mesa (asignado)</h3>' +
+    '<div class="row"><span>Consumo</span><span>' + f(S) + '</span></div>' +
+    '<div class="row"><span>Propina</span><span>' + f(S * tip) + '</span></div>' +
+    '<div class="big">' + f(S * (1 + tip)) + '</div></div>';
+  document.getElementById("totals").innerHTML = cards;
+
+  document.getElementById("warn").innerHTML = unassigned > 0
+    ? '<div class="warn">Faltan asignar ' + f(unassigned) + ' de consumo (ítems con nadie marcado, resaltados en naranja).</div>'
+    : "";
+}
+
+document.getElementById("t").addEventListener("change", e => {
+  if (e.target.type === "checkbox") {
+    state[+e.target.dataset.i][+e.target.dataset.j] = e.target.checked;
+    save();
+    render();
+  }
+});
+document.getElementById("tip").addEventListener("input", render);
+document.getElementById("reset").addEventListener("click", () => {
+  if (confirm("¿Borrar todas las marcas?")) {
+    state = items.map(() => people.map(() => false));
+    save();
+    render();
+  }
+});
+
+build();
+render();
+</script>
+</body>
+</html>
